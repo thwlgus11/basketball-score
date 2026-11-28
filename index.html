@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>농구 점수판</title>
+<meta name="theme-color" content="#06080b">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="config.js"></script>
+<script>window.__roomReady=new Promise(r=>window.__roomResolve=r);</script>
+<script type="module">
+/* Firebase 실시간 데이터베이스로 패드↔휴대폰 연결 (Claude 안에서 쓰던 연결과 같은 방식으로 동작) */
+const cfg=window.FIREBASE_CONFIG;
+const code=(()=>{let c=null;try{c=localStorage.getItem('bb5_code')}catch(e){}if(!/^[0-9]{4,6}$/.test(c||'')){c=String(Math.floor(1000+Math.random()*9000));try{localStorage.setItem('bb5_code',c)}catch(e){}}return c})();
+window.__code=code;
+if(!cfg||!cfg.databaseURL){window.__noConfig=true;window.__roomResolve(null)}
+else try{
+ const {initializeApp}=await import('https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js');
+ const {getDatabase,ref,onValue,update,onDisconnect}=await import('https://www.gstatic.com/firebasejs/13.2.0/firebase-database.js');
+ const db=getDatabase(initializeApp(cfg));
+ const me='d'+Math.random().toString(36).slice(2,11),base='rooms/'+code+'/peers',myRef=ref(db,base+'/'+me);
+ let mine={},snap=Object.freeze([]),connected=false;const subs=[],csubs=[],seen={};
+ onValue(ref(db,'.info/connected'),s=>{connected=s.val()===true;if(connected){onDisconnect(myRef).remove();if(Object.keys(mine).length)update(myRef,mine).catch(()=>{})}csubs.forEach(f=>f(connected))});
+ onValue(ref(db,base),s=>{const v=s.val()||{},now=Date.now(),arr=[];
+  if(!v[me])v[me]=mine;
+  for(const id in v){const pr=v[id]&&typeof v[id]==='object'?v[id]:{},j=JSON.stringify(pr);if(!seen[id]||seen[id].j!==j)seen[id]={j,t:now,o:Object.freeze({...pr})};
+   arr.push({peer:id,sameTab:id===me,isMe:id===me,kind:'viewer',guest:false,by:null,presence:seen[id].o,updatedAt:seen[id].t})}
+  snap=Object.freeze(arr);subs.forEach(f=>f({peers:snap,joined:[],left:[],updated:[]}))});
+ window.__roomResolve({
+  presence:async p=>{const u={};for(const k in p){if(p[k]===null||p[k]===undefined){delete mine[k];u[k]=null}else{mine[k]=p[k];u[k]=p[k]}}if(Object.keys(u).length)await update(myRef,u)},
+  onPeers:f=>{subs.push(f);setTimeout(()=>f({peers:snap,joined:[],left:[],updated:[]}),0);return()=>{}},
+  onConnection:f=>{csubs.push(f);setTimeout(()=>f(connected),0);return()=>{}},
+  peers:()=>snap,connected:()=>connected});
+}catch(e){console.error(e);window.__roomResolve(null)}
+</script>
+<style>
+/* VOICE: 체육관 전광판 — 짧고 굵게
+   IDEA: 실제 농구 전광판(LED)과 기록석의 하드웨어 조작기
+   PICTURE: 패드는 화면 전체가 가로 전광판, 폰은 회색 조작기 본체 그 자체
+   COLOUR and TYPE: 검정 LED + 앰버/빨강 숫자, 조작기는 회색 본체 + 크림 키 + 빨간 START, Roboto Mono / Noto Sans KR
+   LAYOUT: 점수판은 항상 가로, 조작기는 항상 세로(기기를 돌려도 고정) */
+:root{color-scheme:dark;--bg:#06080b;--panel:#10141a;--line:#242b35;--ink:#eef1f4;--dim:#8d97a5;--amber:#ffb21e;--red:#ff3b2f;--green:#19c26b;--btn:#1a2029;--led:'HelveticaNeue-CondensedBold','Helvetica Neue Condensed Bold','Helvetica Neue Condensed','sans-serif-condensed','Roboto Condensed','Arial Narrow','Liberation Sans Narrow',ui-monospace,Menlo,Consolas,monospace;--num:ui-monospace,'SF Mono',Menlo,Consolas,'Roboto Mono','Noto Sans Mono',monospace;--ui:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',system-ui,sans-serif}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 var(--ui);overflow-x:clip}
+body.mc,html:has(body.mc){background:#1a1d21}body.mb{overflow:hidden}
+button{font:inherit;color:inherit;background:var(--btn);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 10px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#ctrl{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+input{font:inherit;font-size:16px;color:var(--ink);background:#0a0d11;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
+.hide{display:none!important}
+.num{font-family:var(--num);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+
+/* 모드 선택 */
+#pick{min-height:100vh;display:grid;place-items:center;padding:max(28px,env(safe-area-inset-top)) 18px 28px}
+#pick .wrap{width:min(760px,100%)}
+#pick h1{font-size:clamp(32px,6vw,48px);line-height:1.05;margin:0 0 10px;font-weight:900}
+#pick p.lead{color:var(--dim);margin:0 0 24px}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.mode{display:grid;gap:8px;text-align:left;padding:18px;border-radius:18px;align-content:start;background:var(--panel)}
+.mode svg{width:100%;height:auto;display:block;margin-bottom:6px}
+.mode b{font-size:22px}.mode span{color:var(--dim);font-size:15px}
+.codebox{margin:0 0 14px;display:grid;grid-template-columns:auto 120px 1fr;align-items:center;gap:8px 12px;background:var(--panel);border-radius:14px;padding:12px 14px}.codebox label{color:var(--ink);font-weight:700;font-size:16px}.codebox input{font-family:var(--num);font-size:22px;text-align:center;letter-spacing:.1em}.codebox span{color:var(--dim);font-size:14px}@media(max-width:560px){.codebox{grid-template-columns:auto 1fr}.codebox span{grid-column:1/-1}}
+.howto{margin-top:22px;color:var(--dim);font-size:14px;line-height:1.6}.howto b{color:var(--ink)}
+
+/* 점수판 — 항상 가로 (세로로 들면 화면을 돌려서 가로로 보여줌) */
+#board{position:fixed;left:0;top:0;width:100vw;height:100vh;container-type:size;background:#030405;transition:background .1s;overflow:hidden}
+#board.flash{background:#3a0705}
+.bgrid{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.2fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"home mid away" "foot foot foot";gap:min(1.6cqw,2.2cqh);padding:2.2cqh 2cqw 1.4cqh}
+.col{display:flex;flex-direction:column;gap:min(1.4cqw,1.8cqh)}
+.home{grid-area:home}.away{grid-area:away}.mid{grid-area:mid}
+.plate{font-weight:900;text-align:center;border-radius:min(1.4cqw,1.8cqh);padding:.25em .4em;font-size:min(4.4cqw,7cqh);line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:2px solid rgba(255,255,255,.28)}
+.led{background:#000;border:1px solid #1b2028;border-radius:min(1.6cqw,2cqh);display:grid;place-items:center;line-height:1;box-shadow:inset 0 .6cqh 3cqh rgba(255,255,255,.035);transition:box-shadow .1s,border-color .1s}
+#board.flash .led{border-color:var(--red);box-shadow:0 0 0 .5cqh var(--red)}
+.led{overflow:hidden;position:relative}.led>span{position:absolute;left:0;right:0;top:50%;text-align:center;font-family:var(--led);font-variant-numeric:tabular-nums;letter-spacing:0;text-shadow:0 0 .05em currentColor;line-height:1;white-space:nowrap;display:block}
+.score{flex:1;color:#fff;font-weight:700}
+.stats{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.6em;font-size:min(2.4cqw,3.6cqh);color:var(--dim);padding:0 .3em}
+.dots{display:flex;gap:.35em}.dots i{width:.8em;height:.8em;border-radius:50%;background:#1f252e}
+.dots i.on{background:var(--amber)}.dots.pen i.on{background:var(--red)}
+.stats .to b{color:var(--ink);font-family:var(--num)}
+.gclock{flex:1.15;color:var(--amber);font-weight:700}
+.qrow{text-align:center;font-size:min(3.8cqw,6.4cqh);font-weight:900;color:#fff;font-family:var(--num);line-height:1.2}
+.sclock{flex:1;color:var(--red);font-weight:700}
+.sclock.off span{color:#2a1514;text-shadow:none}
+.foot{grid-area:foot;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--dim)}
+.foot button{min-height:36px;font-size:13px;padding:0 12px;background:transparent;color:var(--dim)}
+.foot .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);padding:4px 11px;border:1px solid var(--line);border-radius:99px;white-space:nowrap}
+.pill i{width:9px;height:9px;border-radius:50%;background:#ff3b2f;box-shadow:0 0 6px rgba(255,59,47,.8)}.pill.ok i{background:#ffd21e;box-shadow:0 0 7px rgba(255,210,30,.9)}
+#tap{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:rgba(3,4,5,.86);text-align:center;padding:24px;border:0;border-radius:0;width:100%}
+#tap b{display:block;font-size:clamp(28px,5cqw,46px);font-weight:900;color:#fff}
+#tap span{display:block;color:var(--dim);margin-top:8px;font-size:17px}
+
+/* 조작기 (하드웨어 본체, 항상 가로 — 원본 조작기 배치) */
+#ctrl{position:fixed;left:0;top:0;width:100vw;height:100vh;transform-origin:0 0;container-type:size;overflow:auto;display:grid;place-items:center;padding:8px}
+.dev{width:100%;max-width:1000px;height:min(100%,540px);grid-template-rows:auto minmax(0,1fr) minmax(0,1.2fr);background:linear-gradient(#cfd2cb,#bec2bb);border:7px solid #2c3034;border-radius:22px;padding:10px;display:grid;gap:9px;
+ grid-template-columns:minmax(0,.62fr) minmax(0,1.15fr) minmax(0,.55fr) minmax(0,1.65fr);grid-template-areas:"R R R R" "A B B C" "D D M F";box-shadow:0 12px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.55)}
+.grp{--p:6px;border:2px solid #2f3337;border-radius:6px;padding:var(--p);display:grid;gap:var(--p);grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);align-content:stretch}
+.gA{grid-area:A;grid-template-columns:minmax(0,1fr)}.gB{grid-area:B}.gC{grid-area:C}.gD{grid-area:D}.gF{grid-area:F}
+.gD,.gF{grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto}
+/* 공격 시간 묶음: 초기화 버튼 자리만 테두리가 안쪽으로 꺾임 — 꺾인 선도 버튼과 다른 테두리와 같은 간격 */
+.gA,.gC{row-gap:calc(2 * var(--p) + 2px)}
+.gB{position:relative;border-color:transparent;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 2px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 2px minmax(0,1fr)}
+.gB::before{content:'';position:absolute;inset:-2px;border:2px solid #2f3337;border-radius:6px;pointer-events:none;
+ --nw:calc(2 * var(--p) + 4px + (100% - 6px - 5 * var(--p)) / 3);--nh:calc(2 * var(--p) + 4px + (100% - 6px - 4 * var(--p)) / 2);
+ clip-path:polygon(0 0,calc(100% - var(--nw)) 0,calc(100% - var(--nw)) var(--nh),100% var(--nh),100% 100%,0 100%)}
+.gB .nv{grid-area:1/3;background:#2f3337;margin-top:calc(-1 * var(--p) - 2px);margin-bottom:calc(-1 * var(--p) - 2px)}
+.gB .nh{grid-area:2/3/3/5;background:#2f3337;margin-right:calc(-1 * var(--p) - 2px)}.gD .strip,.gF .strip{align-self:end}
+.gM{grid-area:M;grid-template-columns:minmax(0,1fr);border-color:transparent;padding:6px 0}
+.k{min-height:0;border-radius:9px;background:linear-gradient(#fdfbf5,#e9e5d9);border:1px solid #aeaa9d;box-shadow:0 3px 0 #8d897d,0 5px 8px rgba(0,0,0,.22);color:#1c1e21;font-weight:900;font-size:14px;line-height:1.1;padding:0 2px;position:relative;display:grid;place-items:center;align-content:center;transition:transform .05s,box-shadow .05s}
+.k:active,.k.dn{transform:translateY(3px);box-shadow:0 0 0 #8d897d,0 1px 2px rgba(0,0,0,.25);background:linear-gradient(#efece2,#e0dbcd)}
+.k small{display:block;font-size:10.5px;font-weight:700;color:#6d6a61;margin-top:1px}
+.k.red{background:linear-gradient(#e2493c,#c3342a);border-color:#97281f;color:#fff;box-shadow:0 3px 0 #791d16,0 5px 8px rgba(0,0,0,.25)}
+.k.red:active,.k.red.dn{box-shadow:0 0 0 #791d16;background:linear-gradient(#cf3d31,#b02e25)}
+.k.play{color:#d2352a;font-size:17px}
+.k.alt{background:linear-gradient(#eef0eb,#d9dcd5)}
+.k.arm{background:#d2352a;color:#fff;border-color:#97281f}
+.k.bz.dn{background:linear-gradient(#ffd9d4,#f5b3aa)}
+.lamp{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#8b9087;box-shadow:inset 0 1px 1px rgba(0,0,0,.45)}
+.lamp.on{background:#45ff92;box-shadow:0 0 7px #45ff92}
+.red .lamp{background:#8e2a22}.red .lamp.on{background:#45ff92}
+.strip{grid-column:1/-1;background:#e3e7e0;border:1px solid #9ea39a;border-radius:4px;min-height:26px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:8px;padding:2px 8px;font-size:12px;color:#33373b;white-space:nowrap}
+.strip .chip{width:12px;height:12px;border-radius:3px;border:1px solid #555}
+.strip .nm{font-weight:900;color:#15181b;overflow:hidden;text-overflow:ellipsis}
+.strip .pt{font-family:var(--num);font-size:18px;color:#15181b;line-height:1}
+.strip .pen{color:#c3342a;font-weight:900}
+.R{grid-area:R;background:#0a0c0e;border:2px solid #2f3337;border-radius:10px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto auto;align-items:center;column-gap:10px;padding:3px 6px 3px 14px;color:#fff;min-height:48px}
+.R .rs{display:flex;align-items:center;justify-content:center;gap:12px;min-width:0}
+.R .tn{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:900;color:#c9ced6;min-width:0;overflow:hidden;white-space:nowrap}
+.R .tn span{overflow:hidden;text-overflow:ellipsis}
+.R .tn i{width:10px;height:10px;border-radius:2px;flex:none;border:1px solid #666}
+.R .pts{font-size:34px;line-height:1;color:#fff;min-width:1.3em;text-align:center}
+.R .mid3{display:flex;align-items:center;gap:clamp(12px,3.2cqw,34px);padding:0 clamp(6px,2cqw,24px);border-left:1px solid #222830;border-right:1px solid #222830}
+.R .gc{background:none;border:0;padding:0;min-height:38px;color:var(--amber);font-size:28px;line-height:1}
+.R .q{font-weight:900;font-family:var(--num);font-size:17px}
+.R .sc{color:var(--red);font-size:28px;line-height:1}.R .sc.off{color:#3b1a18}
+.R .pill{border-color:#2a3038;padding:6px;font-size:12px}.R .pill span{display:none}
+.R .set{white-space:nowrap;flex:none;min-height:36px;background:#1c2128;border-color:#333a44;font-size:14px;padding:0 12px}
+@container (max-width:720px){.k{font-size:13px}.R .pts{font-size:28px}.R .tn{font-size:11px}.R{column-gap:6px;padding-left:10px}.R .gc,.R .sc{font-size:25px}}
+@container (max-width:600px){.R .tn{display:none}}
+@container (max-width:600px){.k{font-size:12px;letter-spacing:-.03em}.k.play{font-size:14px}.k small{font-size:9.5px}.R .pill span{display:none}.R .pill{padding:6px}.dev{border-width:5px;padding:7px;gap:7px}}
+@container (max-height:380px){.dev{border-width:5px;padding:6px;gap:6px;border-radius:16px;grid-template-rows:auto minmax(0,1fr) minmax(0,1.32fr)}.gM{padding:5px 0}.R .tn{font-size:11px}.grp{--p:5px}.R{min-height:38px}.R .gc,.R .sc{font-size:24px}.R .pts{font-size:26px}.R{min-height:36px;padding-top:1px;padding-bottom:1px}.R .gc,.R .set{min-height:30px}#ctrl{padding:4px}}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#111;color:#fff;border:1px solid #333;border-radius:99px;padding:9px 16px;font-size:14px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1}
+#board .toast{position:absolute}
+
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;align-items:end;z-index:40}
+.sheet .in{background:var(--panel);border:1px solid var(--line);border-bottom:0;border-radius:20px 20px 0 0;padding:16px 16px calc(22px + env(safe-area-inset-bottom));max-height:88%;overflow:auto;width:100%;max-width:560px;margin:0 auto;display:grid;gap:14px;align-self:end}
+.sheet h3{margin:0;font-size:20px;font-weight:900;display:flex;align-items:center;justify-content:space-between}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.sws{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sw{min-height:40px;border-radius:10px;padding:0 4px;border:2px solid #444;font-size:12px;font-weight:900}
+.sw.on{border-color:var(--amber);box-shadow:0 0 0 2px #000 inset}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink);font-size:16px}
+.tog button{min-width:76px;font-weight:700}.tog button.on{background:#0f3a24;border-color:var(--green);color:#bff5d6}
+.note{font-size:13px;color:var(--dim);margin:0}
+.danger{background:#2a1110;border-color:#552320;color:#ffd2cd;font-weight:700}.danger.arm{background:var(--red);color:#fff;border-color:var(--red)}
+.go2{min-height:54px;font-size:19px;font-weight:900;background:var(--green);color:#03140a;border:0}
+</style></head><body>
+
+<section id="pick" class="hide"><div class="wrap">
+ <h1>농구 점수판</h1>
+ <p class="lead">경기 코드를 확인하고, 이 기기를 어떻게 쓸지 고르세요.</p>
+ <div class="codebox"><label for="code">경기 코드</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="off"><span>패드와 휴대폰에 <b>같은 코드</b>를 넣어야 서로 연결돼요.</span></div>
+ <p class="howto" id="noCfg" hidden style="margin:0 0 14px;color:var(--red)"><b style="color:var(--red)">연결 설정이 아직 없어요.</b> config.js에 Firebase 설정을 넣어 주세요.</p>
+ <div class="modes">
+  <button class="mode" data-mode="board">
+   <svg viewBox="0 0 300 150" aria-hidden="true"><rect x="8" y="8" width="284" height="134" rx="14" fill="#000" stroke="#2a313b" stroke-width="3"/><rect x="24" y="24" width="72" height="16" rx="4" fill="#eceff3"/><rect x="204" y="24" width="72" height="16" rx="4" fill="#1d2127" stroke="#555"/><text x="60" y="100" fill="#fff" font-family="monospace" font-weight="700" font-size="46" text-anchor="middle">58</text><text x="240" y="100" fill="#fff" font-family="monospace" font-weight="700" font-size="46" text-anchor="middle">54</text><text x="150" y="62" fill="#ffb21e" font-family="monospace" font-weight="700" font-size="30" text-anchor="middle">5:42</text><text x="150" y="118" fill="#ff3b2f" font-family="monospace" font-weight="700" font-size="38" text-anchor="middle">18</text></svg>
+   <b>점수판 (패드)</b><span>선수들이 보는 큰 화면. 버저가 울리면 화면이 빨갛게 깜빡여요.</span>
+  </button>
+  <button class="mode" data-mode="ctrl">
+   <svg viewBox="0 0 300 150" aria-hidden="true"><rect x="20" y="14" width="260" height="122" rx="14" fill="#c7cbc4" stroke="#2c3034" stroke-width="5"/><g fill="#f6f3ea" stroke="#9d998c"><rect x="38" y="32" width="34" height="22" rx="4"/><rect x="38" y="62" width="34" height="22" rx="4"/><rect x="128" y="32" width="34" height="22" rx="4"/><rect x="128" y="62" width="34" height="22" rx="4"/><rect x="186" y="62" width="34" height="22" rx="4"/><rect x="38" y="98" width="34" height="22" rx="4"/><rect x="84" y="98" width="34" height="22" rx="4"/><rect x="186" y="98" width="34" height="22" rx="4"/><rect x="232" y="98" width="34" height="22" rx="4"/></g><g fill="#d2352a"><rect x="84" y="32" width="34" height="22" rx="4"/><rect x="232" y="32" width="34" height="22" rx="4"/></g></svg>
+   <b>조작기 (휴대폰)</b><span>전광판 조작기처럼 점수, 시간, 버저를 버튼으로 조절해요.</span>
+  </button>
+ </div>
+ <p class="howto"><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
+</div></section>
+
+<section id="board" class="hide"><div class="bgrid">
+ <div class="col home" id="bh"></div>
+ <div class="col mid">
+  <div class="led gclock num"><span id="bG">7:00</span></div>
+  <div class="qrow" id="bQ">1Q</div>
+  <div class="led sclock num" id="bSbox"><span id="bS">24</span></div>
+ </div>
+ <div class="col away" id="ba"></div>
+ <div class="foot">
+  <span class="pill" id="bStat"><i></i><span>연결 중…</span></span><span class="pill" id="bCode">코드 ----</span>
+  <span class="sp"></span>
+  <button id="bFull">전체화면</button>
+  <button id="bMode">모드 변경</button>
+ </div>
+ </div>
+ <button id="tap"><div><b>화면을 눌러 시작</b><span>화면이 꺼지지 않게 해요 · 버저가 울리면 화면이 빨갛게 깜빡여요</span></div></button>
+ <div class="toast" id="toastB"></div>
+</section>
+
+<section id="ctrl" class="hide"><div class="dev">
+ <div class="R">
+  <div class="rs l"><span class="tn"><i id="rC0"></i><span id="rN0">WHITE</span></span><span class="num pts" id="rS0">0</span></div>
+  <div class="mid3">
+   <button class="gc num" id="cG" aria-label="경기 시간 직접 입력">7:00</button>
+   <span class="q" id="cQ">1Q</span>
+   <span class="sc num" id="cS">24</span>
+  </div>
+  <div class="rs r"><span class="num pts" id="rS1">0</span><span class="tn"><i id="rC1"></i><span id="rN1">BLACK</span></span></div>
+  <span class="pill" id="cStat" title="연결 상태"><i></i><span>연결 중…</span></span>
+  <button class="set" id="cSet">설정</button>
+ </div>
+ <div class="grp gA">
+  <button class="k play" data-a="play"><span class="lamp" id="lP"></span>PLAY</button>
+  <button class="k bz" id="kBuzz">Buzzer</button>
+ </div>
+ <div class="grp gB" aria-label="공격 시간">
+  <button class="k red" data-a="sStart" style="grid-area:1/1"><span class="lamp" id="lS"></span>START</button>
+  <button class="k" data-a="sAdj:1000" style="grid-area:1/2">UP</button>
+  <span class="nv" aria-hidden="true"></span>
+  <button class="k alt" data-a="reset" id="kReset" style="grid-area:1/4">초기화</button>
+  <span class="nh" aria-hidden="true"></span>
+  <button class="k" data-a="sReset:shot" style="grid-area:3/1">RESET</button>
+  <button class="k" data-a="sAdj:-1000" style="grid-area:3/2">DOWN</button>
+  <button class="k" data-a="sReset:reset" id="k14" style="grid-area:3/4">14초</button>
+ </div>
+ <div class="grp gC" aria-label="경기 시간">
+  <button class="k" data-a="gAdj:60000">UP<small>분</small></button>
+  <button class="k" data-a="gAdj:1000">UP<small>초</small></button>
+  <button class="k red" data-a="gStart"><span class="lamp" id="lG"></span>START</button>
+  <button class="k" data-a="gAdj:-60000">DOWN<small>분</small></button>
+  <button class="k" data-a="gAdj:-1000">DOWN<small>초</small></button>
+  <button class="k" data-a="gReset">RESET</button>
+ </div>
+ <div class="grp gD">
+  <button class="k" data-a="pt:0:1">1P</button><button class="k" data-a="pt:0:2">2P</button><button class="k" data-a="pt:0:3">3P</button>
+  <button class="k" data-a="pt:0:-1">감점</button><button class="k" data-a="foul:0">파울<br>세트</button><button class="k" data-a="to:0">작전<br>타임</button>
+  <div class="strip" id="st0"></div>
+ </div>
+ <div class="grp gM">
+  <button class="k" data-a="scReset" id="kScR">점수<br>RESET</button>
+  <button class="k" data-a="change">점수<br>체인지</button>
+  <button class="k" data-a="quarter">쿼터</button>
+ </div>
+ <div class="grp gF">
+  <button class="k" data-a="pt:1:3">3P</button><button class="k" data-a="pt:1:2">2P</button><button class="k" data-a="pt:1:1">1P</button>
+  <button class="k" data-a="to:1">작전<br>타임</button><button class="k" data-a="foul:1">파울<br>세트</button><button class="k" data-a="pt:1:-1">감점</button>
+  <div class="strip" id="st1"></div>
+ </div>
+</div>
+<div class="toast" id="toastC"></div>
+
+<div class="sheet hide" id="setSheet"><div class="in">
+ <h3>설정 <button data-close>닫기</button></h3>
+ <div class="g2"><label>왼쪽 팀 이름<input id="n0" maxlength="12"></label><label>오른쪽 팀 이름<input id="n1" maxlength="12"></label></div>
+ <div class="g2"><div><div class="note" style="margin-bottom:6px">왼쪽 팀 색</div><div class="sws" id="sw0"></div></div><div><div class="note" style="margin-bottom:6px">오른쪽 팀 색</div><div class="sws" id="sw1"></div></div></div>
+ <label>쿼터 길이 (분)<input id="qMin" type="number" inputmode="numeric" min="1" max="60"></label>
+ <div class="g2"><label>공격 시간 (초)<input id="shot" type="number" inputmode="numeric" min="5" max="60"></label><label>파울 시간 (초)<input id="reset" type="number" inputmode="numeric" min="5" max="60"></label></div>
+ <p class="note">쿼터 길이는 경기 시간 RESET부터 적용돼요. 버저 소리는 이 휴대폰(연결된 스피커)에서 나요.</p>
+ <div class="tog">버튼 누를 때 진동<button id="cHap">켬</button></div>
+ <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
+ <p class="note" id="cCode"></p>
+ <button id="cMode">모드 변경 · 경기 코드 바꾸기</button>
+</div></div>
+
+<div class="sheet hide" id="timeSheet"><div class="in">
+ <h3>시간 직접 입력 <button data-close>닫기</button></h3>
+ <div class="g2"><label>경기 시간 — 분<input id="tm" type="number" inputmode="numeric" min="0" max="60"></label><label>초<input id="ts" type="number" inputmode="decimal" min="0" max="59.9" step="0.1"></label></div>
+ <label>공격 시간 (초)<input id="tsh" type="number" inputmode="decimal" min="0" max="60" step="0.1"></label>
+ <button class="go2" id="tApply">적용</button>
+</div></div>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=localStorage.getItem('bb5_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('bb5_'+k,JSON.stringify(v))}catch(e){}}};
+const COLORS=[['#eceff3','#111','WHITE','흰색'],['#1d2127','#fff','BLACK','검정'],['#e8452c','#fff','RED','빨강'],['#2b6cff','#fff','BLUE','파랑'],['#f2b707','#1a1400','YELLOW','노랑'],['#19a35b','#fff','GREEN','초록']];
+const num=(x,a,b,d)=>{x=Number(x);return Number.isFinite(x)?Math.min(b,Math.max(a,x)):d};
+const DEF={qMin:7,shot:24,reset:14};
+/* 버저 길이: 경기 시간 종료 1.5초, 공격 시간 종료 0.5초 */
+const MAXG=60*6e4,LEN_GAME=1.5,LEN_SHOT=.5;
+function fresh(cfg,names){cfg={...DEF,...(cfg||{})};const t=[0,1].map(i=>({n:names?names[i].n:COLORS[i][2],c:names?names[i].c:i,sc:0,f:0,to:0}));return{v:0,bz:0,bh:false,cfg,q:1,gr:false,sr:false,g:cfg.qMin*6e4,s:cfg.shot*1e3,t}}
+function clean(o){
+ if(!o||typeof o!=='object')return null;const c=o.cfg&&typeof o.cfg==='object'?o.cfg:{};
+ return{v:num(o.v,0,1e12,0),bz:num(o.bz,0,1e12,0),bh:o.bh===true,q:Math.round(num(o.q,1,4,1)),gr:o.gr===true,sr:o.sr===true,g:num(o.g,0,MAXG,0),s:num(o.s,0,99e3,0),
+  cfg:{qMin:Math.round(num(c.qMin,1,60,DEF.qMin)),shot:Math.round(num(c.shot,5,60,DEF.shot)),reset:Math.round(num(c.reset,5,60,DEF.reset))},
+  t:[0,1].map(i=>{const x=(Array.isArray(o.t)&&o.t[i]&&typeof o.t[i]==='object')?o.t[i]:{};return{n:String(x.n==null?COLORS[i][2]:x.n).slice(0,12),c:Math.round(num(x.c,0,5,i)),sc:Math.round(num(x.sc,0,999,0)),f:Math.round(num(x.f,0,99,0)),to:Math.round(num(x.to,0,9,0))}})}
+}
+let dev=Object.assign({mode:null,hap:true},LS.get('dev',{}));
+/* 모드는 탭마다 따로 기억 (한 기기에서 점수판·조작기 탭을 같이 열어도 새로고침 시 섞이지 않게) */
+const SS={get(){try{return sessionStorage.getItem('bb5_mode')}catch(e){return null}},set(v){try{if(v)sessionStorage.setItem('bb5_mode',v);else sessionStorage.removeItem('bb5_mode')}catch(e){}}};
+{const m=SS.get();if(m==='board'||m==='ctrl')dev.mode=m}
+const saveDev=()=>{SS.set(dev.mode);LS.set('dev',{mode:dev.mode,hap:dev.hap})};
+let S=clean(LS.get('st7',null))||fresh();S.gr=S.sr=false;S.bh=false;
+let mark=performance.now();const now=()=>performance.now();
+function cur(){const e=now()-mark;return{g:S.gr?Math.max(0,S.g-e):S.g,s:S.sr?Math.max(0,S.s-e):S.s}}
+function freeze(){const c=cur();S.g=c.g;S.s=c.s;mark=now()}
+const running=()=>S.gr||S.sr;
+const shotOff=()=>false; /* 공격 시간은 항상 숫자로 보여줌 (가리지 않음) */
+const qLabel=q=>q+'Q';
+function fmtG(ms){const t=Math.ceil(ms/100);if(t>=600){const s=Math.ceil(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}return(t/10).toFixed(1)}
+function fmtS(ms){const t=Math.ceil(ms/100);return t>0&&t<50?(t/10).toFixed(1):String(Math.ceil(ms/1000))}
+const txt=(el,v)=>{if(el&&el.textContent!==v)el.textContent=v};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m){const t=dev.mode==='board'?$('#toastB'):$('#toastC');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),1800)}
+
+/* ---------- 화면 방향 고정 ---------- */
+function isPhone(){try{const coarse=matchMedia('(pointer: coarse)').matches,sm=Math.min(screen.width,screen.height);return coarse&&sm<=520}catch(e){return false}}
+function orient(){
+ const W=innerWidth,H=innerHeight,land=W>H;let a=0;
+ try{a=screen.orientation&&typeof screen.orientation.angle==='number'?screen.orientation.angle:(window.orientation||0)}catch(e){}
+ a=((a%360)+360)%360;
+ const b=$('#board'),c=$('#ctrl');
+ /* 점수판: 세로로 들어도 항상 가로 */
+ b.style.cssText=land?'':`width:${H}px;height:${W}px;transform:translateX(${W}px) rotate(90deg);transform-origin:0 0`;
+ /* 조작기: 항상 가로 배치 — 휴대폰을 세로로 들면 돌려서 가로로 보여줌 */
+ const rot=!land&&dev.mode==='ctrl'&&isPhone();
+ c.style.cssText=rot?`width:${H}px;height:${W}px;transform:translateX(${W}px) rotate(90deg)`:`width:${W}px;height:${H}px`;
+ document.body.style.overflow=dev.mode?'hidden':'';
+}
+addEventListener('resize',orient);addEventListener('orientationchange',()=>setTimeout(orient,120));
+function lockOri(){try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{})}catch(e){}}
+
+/* ---------- 진동 (톡 한 번) ---------- */
+let hapLbl=null;
+function haptic(){
+ if(!dev.hap)return;
+ try{if(navigator.vibrate&&navigator.vibrate(14))return}catch(e){}
+ try{
+  if(!hapLbl){const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');i.id='hapsw';i.tabIndex=-1;i.setAttribute('aria-hidden','true');i.style.cssText='position:fixed;left:-200px;top:0;opacity:0';
+   const l=document.createElement('label');l.htmlFor='hapsw';l.setAttribute('aria-hidden','true');l.style.cssText='position:fixed;left:-200px;top:0;opacity:0';document.body.append(i,l);hapLbl=l}
+  hapLbl.click();
+ }catch(e){}
+}
+
+/* ---------- 버저 소리 (조작기 휴대폰에서, 최대 음량) ---------- */
+let ac=null,lastBuzz=-1e9,hold=null,holdT=0;
+function unlock(){
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+ try{
+  if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C();
+   const b=ac.createBuffer(1,1,22050),src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.start(0);
+   /* 들리지 않는 아주 작은 소리를 계속 흘려 스피커·블루투스가 잠들지 않게 함 → 첫 버저도 바로 최대 소리 */
+   try{const ka=ac.createOscillator(),kg=ac.createGain();ka.frequency.value=30;kg.gain.value=.0003;ka.connect(kg);kg.connect(ac.destination);ka.start()}catch(e){}}
+  if(ac.state!=='running')ac.resume().catch(()=>{});
+ }catch(e){}
+}
+/* 보내주신 영상의 버저: 녹음에서 한 주기 파형을 그대로 뽑은 값 (454.33Hz, 배음 크기·위상 모두 원본 그대로, 음악·잡음 없음) */
+const KBL={f:454.33,h:[[1,-0.95303,-0.30286],[2,0.00229,-0.02336],[3,0.21108,0.2825],[4,0.00193,0.00732],[5,-0.07253,0.02406],[7,-0.02402,0.00653],[9,-0.00454,-0.01119],[11,0.00085,0.0018],[13,0.00046,0.00198],[15,-0.00193,0.00191]]};
+let kblWave=null;
+function kblPW(){if(kblWave)return kblWave;const n=16,re=new Float32Array(n),im=new Float32Array(n);for(const [k,a,b] of KBL.h){re[k]=a;im[k]=b}return kblWave=ac.createPeriodicWave(re,im)}
+function voice(t){
+ const o=ac.createOscillator();o.setPeriodicWave(kblPW());o.frequency.value=KBL.f;
+ const out=ac.createGain();out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(1,t+.003);
+ const g=ac.createGain();g.gain.value=.97;o.connect(g);g.connect(out);out.connect(ac.destination);o.start(t);
+ return{out,oscs:[o],t0:t};
+}
+function endVoice(v,at){try{v.out.gain.cancelScheduledValues(at);v.out.gain.setValueAtTime(1,at);v.out.gain.linearRampToValueAtTime(0,at+.05);v.oscs.forEach(o=>o.stop(at+.08))}catch(e){}}
+function flashOn(){if(dev.mode==='board')$('#board').classList.add('flash')}
+function flashOff(){$('#board').classList.remove('flash')}
+/* 소리는 조작기(휴대폰)에서, 점수판은 화면만 깜빡임 */
+function playFor(L){
+ lastBuzz=now();
+ if(dev.mode==='board'){flashOn();clearTimeout(playFor.t);playFor.t=setTimeout(()=>{if(!hold)flashOff()},L*1000);return}
+ if(dev.mode!=='ctrl'||!ac)return;try{if(ac.state!=='running')ac.resume().catch(()=>{});const t=ac.currentTime+.02;endVoice(voice(t),t+L)}catch(e){}
+}
+function startHold(){
+ if(hold)return;lastBuzz=now();hold={v:null};
+ if(dev.mode==='board')flashOn();
+ else if(dev.mode==='ctrl'&&ac){try{if(ac.state!=='running')ac.resume().catch(()=>{});hold.v=voice(ac.currentTime+.01)}catch(e){}}
+ clearTimeout(holdT);holdT=setTimeout(stopHold,10000);
+}
+function stopHold(){
+ if(!hold)return;clearTimeout(holdT);
+ if(hold.v&&ac)endVoice(hold.v,Math.max(ac.currentTime,hold.v.t0+.25));
+ hold=null;flashOff();
+}
+function autoBuzz(L){if(now()-lastBuzz<2000)return;playFor(L)}
+
+/* ---------- 화면 유지 / 전체화면 ---------- */
+async function wake(){try{if('wakeLock' in navigator)await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&dev.mode)wake()});
+const isFull=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
+function full(){try{const d=document.documentElement,f=d.requestFullscreen||d.webkitRequestFullscreen;if(!f)return false;const p=f.call(d);if(p&&p.then)p.then(lockOri,()=>toast('이 화면에서는 전체화면을 쓸 수 없어요'));return true}catch(e){return false}}
+function exitFull(){try{const f=document.exitFullscreen||document.webkitExitFullscreen;if(f){const p=f.call(document);if(p&&p.catch)p.catch(()=>{})}}catch(e){}}
+function fsLabel(){txt($('#bFull'),isFull()?'창 화면':'전체화면');setTimeout(orient,80)}
+document.addEventListener('fullscreenchange',fsLabel);document.addEventListener('webkitfullscreenchange',fsLabel);
+
+/* ---------- 연결 ---------- */
+let room=null,conn=false,peersN=0,lastPres=null,gotFirst=false,lastPush=0,failed=false;
+function snap(){const c=cur();return{...S,g:Math.round(c.g),s:Math.round(c.s),cfg:{...S.cfg},t:S.t.map(x=>({...x}))}}
+const SID=Math.random().toString(36).slice(2,10);
+function wire(){const s=snap();delete s.cfg;return s} /* 점수판에 필요한 값만 */
+function setPres(){if(!room||!dev.mode)return;room.presence(dev.mode==='ctrl'?{role:'ctrl',sid:SID,st:wire(),ping:null}:{role:'board',st:null,sid:null,pong:null}).catch(()=>{})}
+/* 신호 지연 보정: 점수판이 2초마다 조작기와 신호를 주고받아 걸리는 시간을 재고, 그 절반만큼 시계를 앞당김 */
+let lat=0,pingN=0,myPeer=null,lastPongs='',lastBoards='';const pingAt={},rtts=[];
+let lastPing=0;setInterval(()=>{if(dev.mode!=='board'||!room||!conn)return;if(rtts.length>=5&&now()-lastPing<20000)return;lastPing=now();pingN++;pingAt[pingN]=now();for(const k in pingAt)if(now()-pingAt[k]>10000)delete pingAt[k];room.presence({ping:pingN}).catch(()=>{})},1000);
+function gotPong(n){const t=pingAt[n];if(t==null)return;delete pingAt[n];rtts.push(now()-t);if(rtts.length>7)rtts.shift();const s=[...rtts].sort((a,b)=>a-b);lat=Math.min(500,s[Math.floor(s.length/2)]/2)}
+function push(){S.v++;lastPush=now();setPres();const sv=snap();sv.gr=sv.sr=sv.bh=false;LS.set('st7',sv);renderCtrl()}
+function apply(st){
+ const b=cur(),wg=S.gr,ws=S.sr,prevBz=S.bz;
+ const ag=st.gr?Math.max(0,st.g-lat):st.g,as=st.sr?Math.max(0,st.s-lat):st.s;
+ const keep=(wg||ws)&&st.gr===wg&&st.sr===ws&&Math.abs(b.g-ag)<80&&Math.abs(b.s-as)<80;
+ S=st;if(keep){S.g=b.g;S.s=b.s}else{S.g=ag;S.s=as}mark=now();
+ if(gotFirst){
+  if(st.bh)startHold();
+  else{if(hold)stopHold();else if(st.bz>prevBz)playFor(.3)}
+  const a=cur();
+  /* 점수판이 아직 '끝남'을 처리하기 전에 조작기 신호가 먼저 와도 놓치지 않게 */
+  if(wg&&a.g<=0)autoBuzz(LEN_GAME);
+  else if(ws&&a.s<=0&&a.g>0)autoBuzz(LEN_SHOT);
+ }
+ gotFirst=true;
+}
+function onPeers(ch){
+ const others=ch.peers.filter(p=>!p.sameTab&&p.presence);
+ if(dev.mode==='board'){
+  const cs=others.filter(p=>p.presence.role==='ctrl'&&p.presence.st);peersN=cs.length;
+  const me=ch.peers.find(p=>p.sameTab);if(me)myPeer=me.peer;
+  if(cs.length){const p=cs.reduce((a,b)=>b.updatedAt>a.updatedAt?b:a),pr=p.presence;
+   const po=pr.pong&&typeof pr.pong==='object'&&myPeer?pr.pong['p'+myPeer]:null;if(typeof po==='number')gotPong(po);
+   const key=String(pr.sid)+':'+String(pr.st&&pr.st.v); /* 점수·시간이 바뀐 신호만 반영 (지연 측정 신호는 무시) */
+   if(key!==lastPres){lastPres=key;const st=clean(pr.st);if(st)apply(st)}}
+  else if(hold)stopHold();
+ }else if(dev.mode==='ctrl'){const bs=others.filter(p=>p.presence.role==='board');peersN=bs.length;
+  const ids=bs.map(p=>p.peer).sort().join(',');if(ids!==lastBoards){const isNew=bs.some(p=>!lastBoards.split(',').includes(p.peer));lastBoards=ids;if(isNew)push()}
+  const pongs={};for(const p of bs)if(typeof p.presence.ping==='number'&&/^[A-Za-z0-9_-]{1,60}$/.test(p.peer))pongs['p'+p.peer]=p.presence.ping;
+  const js=JSON.stringify(pongs);if(js!==lastPongs&&room){lastPongs=js;room.presence({pong:pongs}).catch(()=>{})}}
+ status();
+}
+function status(){
+ const el=dev.mode==='board'?$('#bStat'):$('#cStat');if(!el)return;
+ let cls='',t;
+ if(!room)t=failed?(window.__noConfig?'연결 설정 없음 (config.js)':'혼자 쓰는 중 (인터넷 확인)'):'연결 중…';
+ else if(!conn)t='연결 중…';
+ else if(dev.mode==='board'){t=peersN?'조작기 연결됨':'조작기 기다리는 중';cls=peersN?'ok':''}
+ else{t=peersN?'점수판 연결됨':'점수판 없음';cls=peersN?'ok':''}
+ el.className='pill '+cls;txt(el.lastElementChild,t);
+}
+(async()=>{
+ try{room=await window.__roomReady}catch(e){room=null}
+ if(!room){failed=true;status();return}
+ room.onConnection(c=>{conn=c;status()},()=>{conn=false;status()});
+ room.onPeers(onPeers,()=>{});
+ setPres();status();
+})();
+
+/* ---------- 모드 ---------- */
+function show(mode){
+ dev.mode=mode;saveDev();
+ document.body.classList.toggle('mc',mode==='ctrl');document.body.classList.toggle('mb',mode==='board');
+ $('#pick').classList.toggle('hide',!!mode);$('#board').classList.toggle('hide',mode!=='board');$('#ctrl').classList.toggle('hide',mode!=='ctrl');
+ if(hold)stopHold();
+ if(mode==='board'){$('#tap').classList.remove('hide');gotFirst=false;lastPres=null;S.gr=S.sr=false;fsLabel()}
+ if(mode==='ctrl'){const st=clean(LS.get('st7',null));if(st){S=st;S.gr=S.sr=false;S.bh=false}}
+ orient();setPres();if(room)onPeers({peers:room.peers()});else status();renderAll();
+}
+document.addEventListener('click',e=>{const m=e.target.closest('[data-mode]');if(!m)return;
+ const v=($('#code').value||'').replace(/[^0-9]/g,'');
+ if(!/^[0-9]{4,6}$/.test(v)){$('#code').focus();$('#code').style.borderColor='var(--red)';return}
+ if(v!==window.__code){try{localStorage.setItem('bb5_code',v)}catch(_){}dev.mode=m.dataset.mode;saveDev();location.reload();return}
+ show(m.dataset.mode)});
+{const c=$('#code');c.value=window.__code||'';c.addEventListener('input',()=>{c.value=c.value.replace(/[^0-9]/g,'').slice(0,6);c.style.borderColor=''});
+ window.__roomReady.then(()=>{c.value=window.__code||c.value;$('#noCfg').hidden=!window.__noConfig;txt($('#bCode'),'코드 '+window.__code);txt($('#cCode'),'경기 코드: '+window.__code+' (패드와 같아야 해요)')})}
+$('#bMode').onclick=$('#cMode').onclick=()=>{closeSheets();if(isFull())exitFull();show(null)};
+
+/* ---------- 점수판 ---------- */
+function teamCol(i){return`<div class="plate" id="bN${i}">TEAM</div><div class="led score num" id="bSc${i}"><span>0</span></div><div class="stats"><div><div style="margin-bottom:.25em">팀파울</div><div class="dots" id="bF${i}">${'<i></i>'.repeat(5)}</div></div><div class="to">작전타임 <b id="bT${i}">0</b></div></div>`}
+$('#bh').innerHTML=teamCol(0);$('#ba').innerHTML=teamCol(1);
+$('#tap').onclick=()=>{unlock();wake();full();$('#tap').classList.add('hide')};
+if(matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches)$('#bFull').classList.add('hide');
+$('#bFull').onclick=()=>{unlock();if(isFull())exitFull();else if(!full())toast('이 화면에서는 전체화면을 쓸 수 없어요')};
+/* 숫자를 칸에 꽉 맞게: 칸 크기와 글자 수로 글자 크기를 계산 (가로 90%, 숫자 높이는 칸의 80%) */
+const FM={};let fcv=null;
+function fm(el){const cs=getComputedStyle(el),key=cs.fontFamily+'|'+cs.fontWeight;if(FM[key])return FM[key];
+ fcv=fcv||document.createElement('canvas').getContext('2d');fcv.font=cs.fontWeight+' 100px '+cs.fontFamily;
+ const m=fcv.measureText('0'),A=(m.actualBoundingBoxAscent||72)/100,D=(m.actualBoundingBoxDescent||0)/100;
+ const fa=(m.fontBoundingBoxAscent||95)/100,fd=(m.fontBoundingBoxDescent||25)/100;return FM[key]={font:fcv.font,A,D,fa,fd,w:{}}}
+function tw(f,tpl){if(f.w[tpl]==null){fcv.font=f.font;f.w[tpl]=fcv.measureText(tpl).width/100}return f.w[tpl]}
+/* 숫자를 칸에 꽉 맞게: 칸 크기와 숫자 모양(자릿수)으로 글자 크기 계산 — 가로 92%, 숫자 높이는 칸의 82% */
+function fit(span,minLen,fH=.82,fW=.92){
+ const box=span.parentElement,W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;const f=fm(span);
+ let tpl=span.textContent.replace(/\d/g,'0');while(tpl.replace(/[^0]/g,'').length<minLen)tpl='0'+tpl;
+ const size=Math.max(10,Math.floor(Math.min(fW*W/tw(f,tpl),fH*H/(f.A+f.D))));
+ const off=((1-(f.fa+f.fd))/2+f.fa-(f.A-f.D)/2-.5)*size;const k=size+'|'+off.toFixed(1);
+ if(span.dataset.fk!==k){span.dataset.fk=k;span.style.fontSize=size+'px';span.style.transform='translateY('+(-(size/2)-off).toFixed(1)+'px)'}
+}
+function renderBoard(){
+ const c=cur();
+ txt($('#bG'),fmtG(c.g));
+ const off=shotOff(c.g,c.s);txt($('#bS'),off?'':fmtS(c.s));$('#bSbox').classList.toggle('off',off);
+ txt($('#bQ'),qLabel(S.q));
+ {fit($('#bG'),3,.8);fit($('#bS'),2,.82)}
+ S.t.forEach((t,i)=>{
+  const n=$('#bN'+i);txt(n,t.n||' ');const col=COLORS[t.c]||COLORS[i];n.style.background=col[0];n.style.color=col[1];
+  const sc=$('#bSc'+i).firstElementChild,v=String(t.sc);txt(sc,v);fit(sc,2);
+  const d=$('#bF'+i);d.classList.toggle('pen',t.f>=5);[...d.children].forEach((x,k)=>x.classList.toggle('on',k<t.f));
+  txt($('#bT'+i),String(t.to));
+ });
+}
+
+/* ---------- 조작기 ---------- */
+const arm={};
+function armed(key,el,label,msg){
+ if(arm[key]){clearTimeout(arm[key]);arm[key]=0;el.classList.remove('arm');el.innerHTML=label;return true}
+ el.classList.add('arm');el.textContent='한 번 더';toast(msg);
+ arm[key]=setTimeout(()=>{arm[key]=0;el.classList.remove('arm');el.innerHTML=label},2500);return false;
+}
+const act={
+ play(){freeze();if(S.g<=0){toast('경기 시간이 0이에요 — 경기 시간 RESET');return}if(S.s<=0)S.s=S.cfg.shot*1e3;S.gr=S.sr=true;push()},
+ gStart(){freeze();if(!S.gr&&S.g<=0){toast('경기 시간이 0이에요 — 경기 시간 RESET');return}S.gr=!S.gr;push()},
+ sStart(){freeze();if(!S.sr&&S.s<=0)S.s=S.cfg.shot*1e3;S.sr=!S.sr;push()},
+ gAdj(d){freeze();S.g=num(S.g+d,0,MAXG,0);push()},
+ sAdj(d){freeze();S.s=num(S.s+d,0,99e3,0);push()},
+ gReset(){freeze();S.gr=false;S.g=S.cfg.qMin*6e4;push()},
+ sReset(k){freeze();S.sr=false;S.s=S.cfg[k]*1e3;push()},
+ pt(i,d){S.t[i].sc=num(S.t[i].sc+d,0,999,0);push()},
+ foul(i){S.t[i].f=(S.t[i].f+1)%6;push()},
+ to(i){S.t[i].to=(S.t[i].to+1)%4;push()},
+ scReset(_,el){if(!armed('sc',el,'점수<br>RESET','한 번 더 누르면 양 팀 점수가 0이 돼요'))return;S.t.forEach(t=>{t.sc=0});push()},
+ change(){S.t=[S.t[1],S.t[0]];push()},
+ quarter(){S.q=S.q>=4?1:S.q+1;S.t.forEach(t=>{t.f=0;t.to=0});S.t=[S.t[1],S.t[0]];push()},
+ reset(_,el){if(!armed('rs',el,'초기화','한 번 더 누르면 경기가 전부 초기화돼요'))return;const bz=S.bz;S=fresh();S.bz=bz;mark=now();push();toast('경기를 초기화했어요')}
+};
+$('#ctrl .dev').addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b)return;haptic();
+ const [k,...a]=b.dataset.a.split(':');const ai=a.map(x=>/^-?\d+$/.test(x)?+x:x);
+ if(k==='scReset'){act.scReset(null,b);return}
+ if(k==='reset'){act.reset(null,b);return}
+ if(act[k])act[k](...ai);
+});
+/* 버저: 누르고 있는 동안 울림 */
+{const kb=$('#kBuzz');let down=false;
+ const up=()=>{if(!down)return;down=false;kb.classList.remove('dn');stopHold();S.bh=false;push()};
+ kb.addEventListener('pointerdown',e=>{e.preventDefault();if(down)return;down=true;try{kb.setPointerCapture(e.pointerId)}catch(_){}kb.classList.add('dn');unlock();haptic();startHold();S.bz++;S.bh=true;push()});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>kb.addEventListener(ev,up));
+ kb.addEventListener('contextmenu',e=>e.preventDefault());
+ $('#ctrl').addEventListener('contextmenu',e=>{if(e.target.closest('.k'))e.preventDefault()});
+ kb.addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat&&!down){e.preventDefault();down=true;kb.classList.add('dn');unlock();startHold();S.bz++;S.bh=true;push()}});
+ kb.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')up()});
+ addEventListener('blur',up);}
+let woke=false;document.addEventListener('pointerdown',()=>{if(dev.mode!=='ctrl')return;unlock();if(!woke){woke=true;wake()}},{passive:true,capture:true});
+$('#cG').addEventListener('click',e=>{e.stopPropagation();haptic();openTime()});
+function strip(i){
+ const t=S.t[i],col=COLORS[t.c]||COLORS[i];
+ return`<span class="chip" style="background:${esc(col[0])}"></span><span class="nm">${esc(t.n||' ')}</span><span class="ex">파울 <b class="${t.f>=5?'pen':''}">${t.f}</b> · 작전 <b>${t.to}</b></span>`;
+}
+let lastStrip=['',''];
+function renderCtrl(){
+ if(dev.mode!=='ctrl')return;
+ const c=cur();txt($('#cG'),fmtG(c.g));const off=shotOff(c.g,c.s);txt($('#cS'),off?'—':fmtS(c.s));$('#cS').classList.toggle('off',off);
+ txt($('#cQ'),qLabel(S.q));
+ [0,1].forEach(i=>{const t=S.t[i],col=COLORS[t.c]||COLORS[i];txt($('#rS'+i),String(t.sc));txt($('#rN'+i),t.n||' ');$('#rC'+i).style.background=col[0]});
+ $('#lP').classList.toggle('on',S.gr&&S.sr);$('#lG').classList.toggle('on',S.gr);$('#lS').classList.toggle('on',S.sr);
+ txt($('#k14'),S.cfg.reset+'초');
+ [0,1].forEach(i=>{const h=strip(i);if(h!==lastStrip[i]){lastStrip[i]=h;$('#st'+i).innerHTML=h}});
+}
+
+/* ---------- 설정 / 시간 입력 ---------- */
+function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.add('hide'))}
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s||e.target.closest('[data-close]'))closeSheets()}));
+function fillSet(){
+ $('#n0').value=S.t[0].n;$('#n1').value=S.t[1].n;
+ ['qMin','shot','reset'].forEach(k=>$('#'+k).value=S.cfg[k]);
+ [0,1].forEach(i=>{$('#sw'+i).innerHTML=COLORS.map((c,k)=>`<button class="sw${S.t[i].c===k?' on':''}" data-sw="${i}:${k}" style="background:${esc(c[0])};color:${esc(c[1])}">${esc(c[3])}</button>`).join('')});
+ const b=$('#cHap');txt(b,dev.hap?'켬':'끔');b.classList.toggle('on',!!dev.hap);
+}
+$('#cSet').addEventListener('click',e=>{e.stopPropagation();fillSet();$('#setSheet').classList.remove('hide')});
+$('#setSheet').addEventListener('click',e=>{const s=e.target.closest('[data-sw]');if(!s)return;const [i,k]=s.dataset.sw.split(':').map(Number);S.t[i].c=k;S.t[i].n=COLORS[k][2];push();fillSet()});
+[0,1].forEach(i=>$('#n'+i).addEventListener('input',e=>{S.t[i].n=e.target.value.slice(0,12);push()}));
+['qMin','shot','reset'].forEach(k=>$('#'+k).addEventListener('change',e=>{const lim=k==='qMin'?[1,60]:[5,60];S.cfg[k]=Math.round(num(e.target.value,lim[0],lim[1],DEF[k]));e.target.value=S.cfg[k];push()}));
+$('#cHap').onclick=()=>{dev.hap=!dev.hap;saveDev();haptic();fillSet()};
+
+let rsT=0;$('#cReset').onclick=e=>{const b=e.currentTarget;haptic();
+ if(!b.classList.contains('arm')){b.classList.add('arm');txt(b,'한 번 더 누르면 전부 초기화돼요');clearTimeout(rsT);rsT=setTimeout(()=>{b.classList.remove('arm');txt(b,'경기 초기화 (전부 기본값으로)')},3000);return}
+ clearTimeout(rsT);b.classList.remove('arm');txt(b,'경기 초기화 (전부 기본값으로)');
+ const bz=S.bz;S=fresh();S.bz=bz;mark=now();push();closeSheets();toast('경기를 초기화했어요')};
+function openTime(){freeze();const c=cur();const sec=Math.ceil(c.g/100)/10;$('#tm').value=Math.floor(sec/60);$('#ts').value=+(sec%60).toFixed(1);$('#tsh').value=+(Math.ceil(c.s/100)/10).toFixed(1);$('#timeSheet').classList.remove('hide')}
+$('#tApply').onclick=()=>{freeze();const m=num($('#tm').value,0,60,0),s=num($('#ts').value,0,59.9,0);S.g=Math.min(MAXG,Math.round((m*60+s)*1000));S.s=Math.round(num($('#tsh').value,0,60,S.cfg.shot)*1000);mark=now();push();closeSheets()};
+
+/* ---------- 루프 ---------- */
+function renderAll(){if(dev.mode==='board')renderBoard();else if(dev.mode==='ctrl')renderCtrl()}
+setInterval(()=>{
+ if(!dev.mode)return;
+ if(running()){const c=cur();
+  if(S.gr&&c.g<=0){freeze();S.g=0;S.gr=S.sr=false;autoBuzz(LEN_GAME);if(dev.mode==='ctrl')push()}
+  else if(S.sr&&c.s<=0){freeze();S.s=0;S.sr=false;if(c.g>0){S.gr=false;autoBuzz(LEN_SHOT)}if(dev.mode==='ctrl')push()}
+  else if(dev.mode==='ctrl'&&now()-lastPush>5000)push();
+ }
+ renderAll();
+},40);
+show(dev.mode==='board'||dev.mode==='ctrl'?dev.mode:null);
+}
+if('serviceWorker' in navigator&&location.protocol==='https:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+</script>
+</body></html>
