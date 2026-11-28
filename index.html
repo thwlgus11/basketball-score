@@ -538,7 +538,7 @@ const act={
  reset(_,el){if(!armed('rs',el,'초기화','한 번 더 누르면 경기가 전부 초기화돼요'))return;const bz=S.bz;S=fresh();S.bz=bz;mark=now();push();toast('경기를 초기화했어요')}
 };
 $('#ctrl .dev').addEventListener('click',e=>{
- const b=e.target.closest('[data-a]');if(!b)return;haptic();
+ const b=e.target.closest('[data-a]');if(!b)return;
  const [k,...a]=b.dataset.a.split(':');const ai=a.map(x=>/^-?\d+$/.test(x)?+x:x);
  if(k==='scReset'){act.scReset(null,b);return}
  if(k==='reset'){act.reset(null,b);return}
@@ -547,7 +547,7 @@ $('#ctrl .dev').addEventListener('click',e=>{
 /* 버저: 누르고 있는 동안 울림 */
 {const kb=$('#kBuzz');let down=false;
  const up=()=>{if(!down)return;down=false;kb.classList.remove('dn');stopHold();S.bh=false;push()};
- kb.addEventListener('pointerdown',e=>{e.preventDefault();if(down)return;down=true;try{kb.setPointerCapture(e.pointerId)}catch(_){}kb.classList.add('dn');unlock();haptic();startHold();S.bz++;S.bh=true;push()});
+ kb.addEventListener('pointerdown',e=>{e.preventDefault();if(down)return;down=true;try{kb.setPointerCapture(e.pointerId)}catch(_){}kb.classList.add('dn');unlock();startHold();S.bz++;S.bh=true;push()});
  ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>kb.addEventListener(ev,up));
  kb.addEventListener('contextmenu',e=>e.preventDefault());
  $('#ctrl').addEventListener('contextmenu',e=>{if(e.target.closest('.k'))e.preventDefault()});
@@ -555,7 +555,9 @@ $('#ctrl .dev').addEventListener('click',e=>{
  kb.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')up()});
  addEventListener('blur',up);}
 document.addEventListener('pointerdown',()=>{if(dev.mode==='ctrl')unlock()},{passive:true,capture:true});
-$('#cG').addEventListener('click',e=>{e.stopPropagation();haptic();openTime()});
+/* 진동: 버튼에 손가락이 닿는 순간 '톡' 한 번 (떼거나 누르고 있을 때는 없음) */
+$('#ctrl .dev').addEventListener('pointerdown',e=>{if(e.button>0)return;if(e.target.closest('.k,#cG'))haptic()},{passive:true});
+$('#cG').addEventListener('click',e=>{e.stopPropagation();openTime()});
 function strip(i){
  const t=S.t[i],col=COLORS[t.c]||COLORS[i];
  return`<span class="chip" style="background:${esc(col[0])}"></span><span class="nm">${esc(t.n||' ')}</span><span class="ex">파울 <b class="${t.f>=5?'pen':''}">${t.f}</b> · 작전 <b>${t.to}</b></span>`;
