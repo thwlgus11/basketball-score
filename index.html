@@ -21,6 +21,7 @@ else try{
  const db=getDatabase(initializeApp(cfg));
  const me='d'+Math.random().toString(36).slice(2,11),base='rooms/'+code+'/peers',myRef=ref(db,base+'/'+me);
  let mine={},snap=Object.freeze([]),connected=false;const subs=[],csubs=[],seen={};
+ onValue(ref(db,'.info/serverTimeOffset'),s=>{const v=s.val();if(typeof v==='number')window.__srvOff=v});
  onValue(ref(db,'.info/connected'),s=>{connected=s.val()===true;if(connected){onDisconnect(myRef).remove();if(Object.keys(mine).length)update(myRef,mine).catch(()=>{})}csubs.forEach(f=>f(connected))});
  onValue(ref(db,base),s=>{const v=s.val()||{},now=Date.now(),arr=[];
   if(!v[me])v[me]=mine;
@@ -257,6 +258,8 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  <div class="g2"><label>공격 시간 (초)<input id="shot" type="number" inputmode="numeric" min="5" max="60"></label><label>파울 시간 (초)<input id="reset" type="number" inputmode="numeric" min="5" max="60"></label></div>
  <p class="note">쿼터 길이는 경기 시간 RESET부터 적용돼요. 버저 소리는 이 휴대폰(연결된 스피커)에서 나요.</p>
  <div class="tog">버튼 누를 때 진동<button id="cHap">켬</button></div>
+ <label>버저 타이밍 <b id="bdV" style="color:var(--ink)">맞춤 없음</b><input type="range" id="bd" min="-0.5" max="0.5" step="0.05"></label>
+ <p class="note">시간이 끝날 때 버저가 점수판 숫자 0보다 <b>먼저</b> 울리면 오른쪽(늦게)으로, <b>늦게</b> 울리면 왼쪽(빠르게)으로 옮기세요.</p>
  <p class="note">화면 켜짐: <b id="cWake">확인 중</b></p>
  <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
  <p class="note" id="cCode"></p>
@@ -283,15 +286,15 @@ const MAXG=60*6e4,LEN_GAME=1.5,LEN_SHOT=.5;
 function fresh(cfg,names){cfg={...DEF,...(cfg||{})};const t=[0,1].map(i=>({n:names?names[i].n:COLORS[i][2],c:names?names[i].c:i,sc:0,f:0,to:0}));return{v:0,bz:0,bh:false,cfg,q:1,gr:false,sr:false,g:cfg.qMin*6e4,s:cfg.shot*1e3,t}}
 function clean(o){
  if(!o||typeof o!=='object')return null;const c=o.cfg&&typeof o.cfg==='object'?o.cfg:{};
- return{v:num(o.v,0,1e12,0),bz:num(o.bz,0,1e12,0),bh:o.bh===true,q:Math.round(num(o.q,1,4,1)),gr:o.gr===true,sr:o.sr===true,g:num(o.g,0,MAXG,0),s:num(o.s,0,99e3,0),
+ return{v:num(o.v,0,1e12,0),bz:num(o.bz,0,1e12,0),bh:o.bh===true,q:Math.round(num(o.q,1,4,1)),at:num(o.at,0,1e14,0),gr:o.gr===true,sr:o.sr===true,g:num(o.g,0,MAXG,0),s:num(o.s,0,99e3,0),
   cfg:{qMin:Math.round(num(c.qMin,1,60,DEF.qMin)),shot:Math.round(num(c.shot,5,60,DEF.shot)),reset:Math.round(num(c.reset,5,60,DEF.reset))},
   t:[0,1].map(i=>{const x=(Array.isArray(o.t)&&o.t[i]&&typeof o.t[i]==='object')?o.t[i]:{};return{n:String(x.n==null?COLORS[i][2]:x.n).slice(0,12),c:Math.round(num(x.c,0,5,i)),sc:Math.round(num(x.sc,0,999,0)),f:Math.round(num(x.f,0,99,0)),to:Math.round(num(x.to,0,9,0))}})}
 }
-let dev=Object.assign({mode:null,hap:true},LS.get('dev',{}));
+let dev=Object.assign({mode:null,hap:true,bd:0},LS.get('dev',{}));
 /* 모드는 탭마다 따로 기억 (한 기기에서 점수판·조작기 탭을 같이 열어도 새로고침 시 섞이지 않게) */
 const SS={get(){try{return sessionStorage.getItem('bb5_mode')}catch(e){return null}},set(v){try{if(v)sessionStorage.setItem('bb5_mode',v);else sessionStorage.removeItem('bb5_mode')}catch(e){}}};
 {const m=SS.get();if(m==='board'||m==='ctrl')dev.mode=m}
-const saveDev=()=>{SS.set(dev.mode);LS.set('dev',{mode:dev.mode,hap:dev.hap})};
+const saveDev=()=>{SS.set(dev.mode);LS.set('dev',{mode:dev.mode,hap:dev.hap,bd:dev.bd})};
 let S=clean(LS.get('st7',null))||fresh();S.gr=S.sr=false;S.bh=false;
 let mark=performance.now();const now=()=>performance.now();
 function cur(){const e=now()-mark;return{g:S.gr?Math.max(0,S.g-e):S.g,s:S.sr?Math.max(0,S.s-e):S.s}}
@@ -342,7 +345,8 @@ function unlock(){
   if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C();
    const b=ac.createBuffer(1,1,22050),src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.start(0);
    /* 들리지 않는 아주 작은 소리를 계속 흘려 스피커·블루투스가 잠들지 않게 함 → 첫 버저도 바로 최대 소리 */
-   try{const ka=ac.createOscillator(),kg=ac.createGain();ka.frequency.value=30;kg.gain.value=.0003;ka.connect(kg);kg.connect(ac.destination);ka.start()}catch(e){}}
+   try{const ka=ac.createOscillator(),kg=ac.createGain();ka.frequency.value=30;kg.gain.value=.0003;ka.connect(kg);kg.connect(ac.destination);ka.start()}catch(e){}
+   setInterval(jblPulse,120000);}
   if(ac.state!=='running')ac.resume().catch(()=>{});
  }catch(e){}
 }
@@ -350,6 +354,13 @@ function unlock(){
 const KBL={f:454.33,h:[[1,-0.95303,-0.30286],[2,0.00229,-0.02336],[3,0.21108,0.2825],[4,0.00193,0.00732],[5,-0.07253,0.02406],[7,-0.02402,0.00653],[9,-0.00454,-0.01119],[11,0.00085,0.0018],[13,0.00046,0.00198],[15,-0.00193,0.00191]]};
 let kblWave=null;
 function kblPW(){if(kblWave)return kblWave;const n=16,re=new Float32Array(n),im=new Float32Array(n);for(const [k,a,b] of KBL.h){re[k]=a;im[k]=b}return kblWave=ac.createPeriodicWave(re,im)}
+/* JBL 절전 방지: 2분마다 1.5초, 100Hz, 최대 크기의 0.1%(-60dB) — 최대 볼륨에서도 들리지 않을 만큼 작게, 부드럽게 켜고 끔 */
+function jblPulse(){
+ if(dev.mode!=='ctrl'||!ac||ac.state!=='running')return;
+ try{const t=ac.currentTime+.05,o=ac.createOscillator(),g=ac.createGain();o.frequency.value=100;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.001,t+.4);g.gain.setValueAtTime(.001,t+1.1);g.gain.linearRampToValueAtTime(0,t+1.5);
+  o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+1.6)}catch(e){}
+}
 function voice(t){
  const o=ac.createOscillator();o.setPeriodicWave(kblPW());o.frequency.value=KBL.f;
  const out=ac.createGain();out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(1,t+.003);
@@ -403,18 +414,21 @@ document.addEventListener('fullscreenchange',fsLabel);document.addEventListener(
 
 /* ---------- 연결 ---------- */
 let room=null,conn=false,peersN=0,lastPres=null,gotFirst=false,lastPush=0,failed=false;
-function snap(){const c=cur();return{...S,g:Math.round(c.g),s:Math.round(c.s),cfg:{...S.cfg},t:S.t.map(x=>({...x}))}}
+/* 서버 시각: Firebase가 알려 주는 기기-서버 시계 차이로 두 기기가 같은 시계를 씀 (없으면 지연 측정으로 대체) */
+const hasSrv=()=>typeof window.__srvOff==='number',srvNow=()=>Date.now()+(hasSrv()?window.__srvOff:0);
+function snap(){const c=cur();return{...S,g:Math.round(c.g),s:Math.round(c.s),at:Math.round(srvNow()),cfg:{...S.cfg},t:S.t.map(x=>({...x}))}}
 const SID=Math.random().toString(36).slice(2,10);
 function wire(){const s=snap();delete s.cfg;return s} /* 점수판에 필요한 값만 */
 function setPres(){if(!room||!dev.mode)return;room.presence(dev.mode==='ctrl'?{role:'ctrl',sid:SID,st:wire(),ping:null}:{role:'board',st:null,sid:null,pong:null}).catch(()=>{})}
 /* 신호 지연 보정: 점수판이 2초마다 조작기와 신호를 주고받아 걸리는 시간을 재고, 그 절반만큼 시계를 앞당김 */
 let lat=0,pingN=0,myPeer=null,lastPongs='',lastBoards='';const pingAt={},rtts=[];
-let lastPing=0;setInterval(()=>{if(dev.mode!=='board'||!room||!conn)return;if(rtts.length>=5&&now()-lastPing<20000)return;lastPing=now();pingN++;pingAt[pingN]=now();for(const k in pingAt)if(now()-pingAt[k]>10000)delete pingAt[k];room.presence({ping:pingN}).catch(()=>{})},1000);
+let lastPing=0;setInterval(()=>{if(dev.mode!=='board'||!room||!conn||hasSrv())return;if(rtts.length>=5&&now()-lastPing<20000)return;lastPing=now();pingN++;pingAt[pingN]=now();for(const k in pingAt)if(now()-pingAt[k]>10000)delete pingAt[k];room.presence({ping:pingN}).catch(()=>{})},1000);
 function gotPong(n){const t=pingAt[n];if(t==null)return;delete pingAt[n];rtts.push(now()-t);if(rtts.length>7)rtts.shift();const s=[...rtts].sort((a,b)=>a-b);lat=Math.min(500,s[Math.floor(s.length/2)]/2)}
 function push(){S.v++;lastPush=now();setPres();const sv=snap();sv.gr=sv.sr=sv.bh=false;LS.set('st7',sv);renderCtrl()}
 function apply(st){
  const b=cur(),wg=S.gr,ws=S.sr,prevBz=S.bz;
- const ag=st.gr?Math.max(0,st.g-lat):st.g,as=st.sr?Math.max(0,st.s-lat):st.s;
+ const el=hasSrv()&&st.at?Math.min(5000,Math.max(0,srvNow()-st.at)):lat; /* 조작기가 보낸 뒤 흐른 시간 */
+ const ag=st.gr?Math.max(0,st.g-el):st.g,as=st.sr?Math.max(0,st.s-el):st.s;
  const keep=(wg||ws)&&st.gr===wg&&st.sr===ws&&Math.abs(b.g-ag)<80&&Math.abs(b.s-as)<80;
  S=st;if(keep){S.g=b.g;S.s=b.s}else{S.g=ag;S.s=as}mark=now();
  if(gotFirst){
@@ -580,6 +594,7 @@ function fillSet(){
  $('#n0').value=S.t[0].n;$('#n1').value=S.t[1].n;
  ['qMin','shot','reset'].forEach(k=>$('#'+k).value=S.cfg[k]);
  [0,1].forEach(i=>{$('#sw'+i).innerHTML=COLORS.map((c,k)=>`<button class="sw${S.t[i].c===k?' on':''}" data-sw="${i}:${k}" style="background:${esc(c[0])};color:${esc(c[1])}">${esc(c[3])}</button>`).join('')});
+ $('#bd').value=bdly();txt($('#bdV'),bdTxt(bdly()));
  const b=$('#cHap');txt(b,dev.hap?'켬':'끔');b.classList.toggle('on',!!dev.hap);
 }
 $('#cSet').addEventListener('click',e=>{e.stopPropagation();fillSet();$('#setSheet').classList.remove('hide')});
@@ -587,6 +602,8 @@ $('#setSheet').addEventListener('click',e=>{const s=e.target.closest('[data-sw]'
 [0,1].forEach(i=>$('#n'+i).addEventListener('input',e=>{S.t[i].n=e.target.value.slice(0,12);push()}));
 ['qMin','shot','reset'].forEach(k=>$('#'+k).addEventListener('change',e=>{const lim=k==='qMin'?[1,60]:[5,60];S.cfg[k]=Math.round(num(e.target.value,lim[0],lim[1],DEF[k]));e.target.value=S.cfg[k];push()}));
 $('#cHap').onclick=()=>{dev.hap=!dev.hap;saveDev();haptic();fillSet()};
+const bdTxt=v=>Math.abs(v)<.001?'맞춤 없음':(v>0?v.toFixed(2)+'초 늦게':(-v).toFixed(2)+'초 빠르게');
+$('#bd').addEventListener('input',e=>{dev.bd=Math.round(num(e.target.value,-.5,.5,0)*100)/100;saveDev();txt($('#bdV'),bdTxt(dev.bd))});
 
 let rsT=0;$('#cReset').onclick=e=>{const b=e.currentTarget;haptic();
  if(!b.classList.contains('arm')){b.classList.add('arm');txt(b,'한 번 더 누르면 전부 초기화돼요');clearTimeout(rsT);rsT=setTimeout(()=>{b.classList.remove('arm');txt(b,'경기 초기화 (전부 기본값으로)')},3000);return}
@@ -595,13 +612,30 @@ let rsT=0;$('#cReset').onclick=e=>{const b=e.currentTarget;haptic();
 function openTime(){freeze();const c=cur();const sec=Math.ceil(c.g/100)/10;$('#tm').value=Math.floor(sec/60);$('#ts').value=+(sec%60).toFixed(1);$('#tsh').value=+(Math.ceil(c.s/100)/10).toFixed(1);$('#timeSheet').classList.remove('hide')}
 $('#tApply').onclick=()=>{freeze();const m=num($('#tm').value,0,60,0),s=num($('#ts').value,0,59.9,0);S.g=Math.min(MAXG,Math.round((m*60+s)*1000));S.s=Math.round(num($('#tsh').value,0,60,S.cfg.shot)*1000);mark=now();push();closeSheets()};
 
+/* 버저 타이밍: + 이면 그만큼 늦게, - 이면 0이 되기 전에 미리 울려 점수판 숫자 0과 맞춤 */
+const pre={g:false,s:false};
+const bdly=()=>num(dev.bd,-.5,.5,0);
+function preBuzz(c){
+ if(dev.mode!=='ctrl')return;const lead=Math.max(0,-bdly()*1000);
+ if(c.g>lead+300)pre.g=false;if(c.s>lead+300)pre.s=false;
+ if(!lead)return;
+ if(S.gr&&!pre.g&&c.g>0&&c.g<=lead){pre.g=true;autoBuzz(LEN_GAME)}
+ else if(S.sr&&!pre.s&&c.s>0&&c.s<=lead&&c.s<c.g){pre.s=true;autoBuzz(LEN_SHOT)}
+}
+function endBuzz(k,L){
+ if(dev.mode!=='ctrl'){autoBuzz(L);return}
+ if(pre[k]){pre[k]=false;return}
+ const d=bdly();if(d>0)setTimeout(()=>autoBuzz(L),d*1000);else autoBuzz(L);
+}
+
 /* ---------- 루프 ---------- */
 function renderAll(){if(dev.mode==='board')renderBoard();else if(dev.mode==='ctrl')renderCtrl()}
 setInterval(()=>{
  if(!dev.mode)return;
  if(running()){const c=cur();
-  if(S.gr&&c.g<=0){freeze();S.g=0;S.gr=S.sr=false;autoBuzz(LEN_GAME);if(dev.mode==='ctrl')push()}
-  else if(S.sr&&c.s<=0){freeze();S.s=0;S.sr=false;if(c.g>0){S.gr=false;autoBuzz(LEN_SHOT)}if(dev.mode==='ctrl')push()}
+  preBuzz(c);
+  if(S.gr&&c.g<=0){freeze();S.g=0;S.gr=S.sr=false;endBuzz('g',LEN_GAME);if(dev.mode==='ctrl')push()}
+  else if(S.sr&&c.s<=0){freeze();S.s=0;S.sr=false;if(c.g>0)endBuzz('s',LEN_SHOT);/* 공격 시간만 멈춤, 경기 시간은 계속 */if(dev.mode==='ctrl')push()}
   else if(dev.mode==='ctrl'&&now()-lastPush>5000)push();
  }
  renderAll();
