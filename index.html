@@ -176,7 +176,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
    <b>조작기 (휴대폰)</b><span>전광판 조작기처럼 점수, 시간, 버저를 버튼으로 조절해요.</span>
   </button>
  </div>
- <p class="howto"><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
+ <p class="howto"><span style="float:right;opacity:.6">앱 버전 bb-6</span><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
 </div></section>
 
 <section id="board" class="hide"><div class="bgrid">
@@ -263,6 +263,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  <p class="note">화면 켜짐: <b id="cWake">확인 중</b></p>
  <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
  <p class="note" id="cCode"></p>
+ <p class="note">앱 버전: <b>bb-6</b></p>
  <button id="cMode">모드 변경 · 경기 코드 바꾸기</button>
 </div></div>
 
@@ -641,7 +642,13 @@ setInterval(()=>{
  renderAll();
 },40);
 show(dev.mode==='board'||dev.mode==='ctrl'?dev.mode:null);
+window.__running=running;
 }
-if('serviceWorker' in navigator&&location.protocol==='https:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol==='https:'){
+ const hadSW=!!navigator.serviceWorker.controller;let reloaded=false,pendingReload=false;
+ addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}));
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadSW||reloaded)return;pendingReload=true});
+ setInterval(()=>{if(pendingReload&&!reloaded&&!(window.__running&&window.__running())){reloaded=true;location.reload()}},1000);
+}
 </script>
 </body></html>
