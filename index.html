@@ -176,7 +176,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
    <b>조작기 (휴대폰)</b><span>전광판 조작기처럼 점수, 시간, 버저를 버튼으로 조절해요.</span>
   </button>
  </div>
- <p class="howto"><span style="float:right;opacity:.6">앱 버전 bb-6</span><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
+ <p class="howto"><span style="float:right;opacity:.6">앱 버전 bb-7</span><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
 </div></section>
 
 <section id="board" class="hide"><div class="bgrid">
@@ -263,7 +263,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  <p class="note">화면 켜짐: <b id="cWake">확인 중</b></p>
  <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
  <p class="note" id="cCode"></p>
- <p class="note">앱 버전: <b>bb-6</b></p>
+ <p class="note">앱 버전: <b>bb-7</b></p>
  <button id="cMode">모드 변경 · 경기 코드 바꾸기</button>
 </div></div>
 
@@ -330,7 +330,7 @@ function lockOri(){try{if(screen.orientation&&screen.orientation.lock)screen.ori
 let hapLbl=null;
 function haptic(){
  if(!dev.hap)return;
- try{if(navigator.vibrate&&navigator.vibrate(14))return}catch(e){}
+ try{if(navigator.vibrate&&navigator.vibrate(35))return}catch(e){}
  try{
   if(!hapLbl){const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');i.id='hapsw';i.tabIndex=-1;i.setAttribute('aria-hidden','true');i.style.cssText='position:fixed;left:-200px;top:0;opacity:0';
    const l=document.createElement('label');l.htmlFor='hapsw';l.setAttribute('aria-hidden','true');l.style.cssText='position:fixed;left:-200px;top:0;opacity:0';document.body.append(i,l);hapLbl=l}
@@ -552,13 +552,25 @@ const act={
  quarter(){S.q=S.q>=4?1:S.q+1;S.t.forEach(t=>{t.f=0;t.to=0});S.t=[S.t[1],S.t[0]];push()},
  reset(_,el){if(!armed('rs',el,'초기화','한 번 더 누르면 경기가 전부 초기화돼요'))return;const bz=S.bz;S=fresh();S.bz=bz;mark=now();push();toast('경기를 초기화했어요')}
 };
-$('#ctrl .dev').addEventListener('click',e=>{
- const b=e.target.closest('[data-a]');if(!b)return;
+function fire(b){
+ if(b.id==='cG'){openTime();return}
+ if(!b.dataset.a)return;
  const [k,...a]=b.dataset.a.split(':');const ai=a.map(x=>/^-?\d+$/.test(x)?+x:x);
  if(k==='scReset'){act.scReset(null,b);return}
  if(k==='reset'){act.reset(null,b);return}
  if(act[k])act[k](...ai);
-});
+}
+/* 버튼 입력: 손가락이 닿는 순간 진동, 뗄 때 실행.
+   안드로이드의 '길게 누르기'(시스템 진동·메뉴)가 생기지 않도록 터치 기본 동작을 막음 */
+{const dv=$('#ctrl .dev');let pd=null,lastFire=-1e9;
+ dv.addEventListener('touchstart',e=>{if(e.target.closest('.k,#cG'))e.preventDefault()},{passive:false});
+ dv.addEventListener('pointerdown',e=>{if(e.button>0)return;const b=e.target.closest('.k,#cG');if(!b)return;
+  haptic();unlock();if(b.id==='kBuzz')return;pd=b;b.classList.add('dn')});
+ dv.addEventListener('pointerup',e=>{unlock();const b=pd;pd=null;if(!b)return;b.classList.remove('dn');
+  const o=document.elementFromPoint(e.clientX,e.clientY);if(!o||!b.contains(o))return;lastFire=now();fire(b)});
+ dv.addEventListener('pointercancel',()=>{if(pd)pd.classList.remove('dn');pd=null});
+ dv.addEventListener('click',e=>{if(e.detail>0&&now()-lastFire<700)return;const b=e.target.closest('[data-a],#cG');if(b&&b.id!=='kBuzz')fire(b)}); /* 키보드 등 */
+}
 /* 버저: 누르고 있는 동안 울림 */
 {const kb=$('#kBuzz');let down=false;
  const up=()=>{if(!down)return;down=false;kb.classList.remove('dn');stopHold();S.bh=false;push()};
@@ -570,9 +582,6 @@ $('#ctrl .dev').addEventListener('click',e=>{
  kb.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')up()});
  addEventListener('blur',up);}
 document.addEventListener('pointerdown',()=>{if(dev.mode==='ctrl')unlock()},{passive:true,capture:true});
-/* 진동: 버튼에 손가락이 닿는 순간 '톡' 한 번 (떼거나 누르고 있을 때는 없음) */
-$('#ctrl .dev').addEventListener('pointerdown',e=>{if(e.button>0)return;if(e.target.closest('.k,#cG'))haptic()},{passive:true});
-$('#cG').addEventListener('click',e=>{e.stopPropagation();openTime()});
 function strip(i){
  const t=S.t[i],col=COLORS[t.c]||COLORS[i];
  return`<span class="chip" style="background:${esc(col[0])}"></span><span class="nm">${esc(t.n||' ')}</span><span class="ex">파울 <b class="${t.f>=5?'pen':''}">${t.f}</b> · 작전 <b>${t.to}</b></span>`;
