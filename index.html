@@ -187,7 +187,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  </div>
  <div class="col away" id="ba"></div>
  <div class="foot">
-  <span class="pill" id="bStat"><i></i><span>연결 중…</span></span><span class="pill" id="bCode">코드 ----</span>
+  <span class="pill" id="bStat"><i></i><span>연결 중…</span></span><span class="pill" id="bCode">코드 ----</span><span class="pill" id="bWake"><i></i><span>화면 유지 꺼짐</span></span>
   <span class="sp"></span>
   <button id="bFull">전체화면</button>
   <button id="bMode">모드 변경</button>
@@ -257,6 +257,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  <div class="g2"><label>공격 시간 (초)<input id="shot" type="number" inputmode="numeric" min="5" max="60"></label><label>파울 시간 (초)<input id="reset" type="number" inputmode="numeric" min="5" max="60"></label></div>
  <p class="note">쿼터 길이는 경기 시간 RESET부터 적용돼요. 버저 소리는 이 휴대폰(연결된 스피커)에서 나요.</p>
  <div class="tog">버튼 누를 때 진동<button id="cHap">켬</button></div>
+ <p class="note">화면 켜짐: <b id="cWake">확인 중</b></p>
  <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
  <p class="note" id="cCode"></p>
  <button id="cMode">모드 변경 · 경기 코드 바꾸기</button>
@@ -378,8 +379,22 @@ function stopHold(){
 function autoBuzz(L){if(now()-lastBuzz<2000)return;playFor(L)}
 
 /* ---------- 화면 유지 / 전체화면 ---------- */
-async function wake(){try{if('wakeLock' in navigator)await navigator.wakeLock.request('screen')}catch(e){}}
+/* 화면 켜짐 유지: 풀리면(다른 앱·알림 등) 다시 켜고, 상태를 화면에 표시 */
+let wl=null,wlBusy=false;
+async function wake(){
+ if(wl||wlBusy||!dev.mode||document.visibilityState!=='visible'||!('wakeLock' in navigator)){wlStat();return}
+ wlBusy=true;
+ try{wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null;wlStat();setTimeout(wake,800)})}catch(e){wl=null}
+ wlBusy=false;wlStat();
+}
+function wlStat(){
+ const on=!!wl,ok='wakeLock' in navigator;
+ const t=on?'화면 켜짐 유지':(ok?'화면 유지 꺼짐 · 화면을 한 번 눌러 주세요':'이 화면은 켜짐 유지를 지원하지 않아요');
+ const b=$('#bWake');if(b){b.className='pill '+(on?'ok':'');txt(b.lastElementChild,on?'화면 켜짐 유지':'화면 유지 꺼짐')}
+ const c=$('#cWake');if(c)txt(c,t);
+}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&dev.mode)wake()});
+document.addEventListener('pointerdown',()=>{if(dev.mode&&!wl)wake()},{passive:true,capture:true});
 const isFull=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
 function full(){try{const d=document.documentElement,f=d.requestFullscreen||d.webkitRequestFullscreen;if(!f)return false;const p=f.call(d);if(p&&p.then)p.then(lockOri,()=>toast('이 화면에서는 전체화면을 쓸 수 없어요'));return true}catch(e){return false}}
 function exitFull(){try{const f=document.exitFullscreen||document.webkitExitFullscreen;if(f){const p=f.call(document);if(p&&p.catch)p.catch(()=>{})}}catch(e){}}
@@ -453,7 +468,7 @@ function show(mode){
  if(hold)stopHold();
  if(mode==='board'){$('#tap').classList.remove('hide');gotFirst=false;lastPres=null;S.gr=S.sr=false;fsLabel()}
  if(mode==='ctrl'){const st=clean(LS.get('st7',null));if(st){S=st;S.gr=S.sr=false;S.bh=false}}
- orient();setPres();if(room)onPeers({peers:room.peers()});else status();renderAll();
+ orient();setPres();wlStat();if(mode)wake();if(room)onPeers({peers:room.peers()});else status();renderAll();
 }
 document.addEventListener('click',e=>{const m=e.target.closest('[data-mode]');if(!m)return;
  const v=($('#code').value||'').replace(/[^0-9]/g,'');
@@ -539,7 +554,7 @@ $('#ctrl .dev').addEventListener('click',e=>{
  kb.addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat&&!down){e.preventDefault();down=true;kb.classList.add('dn');unlock();startHold();S.bz++;S.bh=true;push()}});
  kb.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')up()});
  addEventListener('blur',up);}
-let woke=false;document.addEventListener('pointerdown',()=>{if(dev.mode!=='ctrl')return;unlock();if(!woke){woke=true;wake()}},{passive:true,capture:true});
+document.addEventListener('pointerdown',()=>{if(dev.mode==='ctrl')unlock()},{passive:true,capture:true});
 $('#cG').addEventListener('click',e=>{e.stopPropagation();haptic();openTime()});
 function strip(i){
  const t=S.t[i],col=COLORS[t.c]||COLORS[i];
