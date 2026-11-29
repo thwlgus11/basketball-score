@@ -176,7 +176,7 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
    <b>조작기 (휴대폰)</b><span>전광판 조작기처럼 점수, 시간, 버저를 버튼으로 조절해요.</span>
   </button>
  </div>
- <p class="howto"><span style="float:right;opacity:.6">앱 버전 bb-7</span><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
+ <p class="howto"><span style="float:right;opacity:.6">앱 버전 bb-8</span><b>버저 스피커:</b> 버저 소리는 조작기(휴대폰)에 연결된 스피커로 나와요. 휴대폰에 JBL을 블루투스로 연결하고, 조작기 버튼을 아무거나 한 번 누르면 소리가 켜져요.</p>
 </div></section>
 
 <section id="board" class="hide"><div class="bgrid">
@@ -258,12 +258,14 @@ label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
  <div class="g2"><label>공격 시간 (초)<input id="shot" type="number" inputmode="numeric" min="5" max="60"></label><label>파울 시간 (초)<input id="reset" type="number" inputmode="numeric" min="5" max="60"></label></div>
  <p class="note">쿼터 길이는 경기 시간 RESET부터 적용돼요. 버저 소리는 이 휴대폰(연결된 스피커)에서 나요.</p>
  <div class="tog">버튼 누를 때 진동<button id="cHap">켬</button></div>
+ <label>진동 세기 <b id="vlV" style="color:var(--ink)"></b><input type="range" id="vl" min="8" max="40" step="2"></label>
+ <p class="note">막대를 움직이면 바로 진동이 와요. 삼성 키보드처럼 짧고 단단한 '틱'이 느껴지는 곳에 맞추세요. (왼쪽: 짧고 약하게, 오른쪽: 길고 강하게)</p>
  <label>버저 타이밍 <b id="bdV" style="color:var(--ink)">맞춤 없음</b><input type="range" id="bd" min="-0.5" max="0.5" step="0.05"></label>
  <p class="note">시간이 끝날 때 버저가 점수판 숫자 0보다 <b>먼저</b> 울리면 오른쪽(늦게)으로, <b>늦게</b> 울리면 왼쪽(빠르게)으로 옮기세요.</p>
  <p class="note">화면 켜짐: <b id="cWake">확인 중</b></p>
  <button class="danger" id="cReset">경기 초기화 (전부 기본값으로)</button>
  <p class="note" id="cCode"></p>
- <p class="note">앱 버전: <b>bb-7</b></p>
+ <p class="note">앱 버전: <b>bb-8</b></p>
  <button id="cMode">모드 변경 · 경기 코드 바꾸기</button>
 </div></div>
 
@@ -291,11 +293,11 @@ function clean(o){
   cfg:{qMin:Math.round(num(c.qMin,1,60,DEF.qMin)),shot:Math.round(num(c.shot,5,60,DEF.shot)),reset:Math.round(num(c.reset,5,60,DEF.reset))},
   t:[0,1].map(i=>{const x=(Array.isArray(o.t)&&o.t[i]&&typeof o.t[i]==='object')?o.t[i]:{};return{n:String(x.n==null?COLORS[i][2]:x.n).slice(0,12),c:Math.round(num(x.c,0,5,i)),sc:Math.round(num(x.sc,0,999,0)),f:Math.round(num(x.f,0,99,0)),to:Math.round(num(x.to,0,9,0))}})}
 }
-let dev=Object.assign({mode:null,hap:true,bd:0},LS.get('dev',{}));
+let dev=Object.assign({mode:null,hap:true,bd:0,vl:20},LS.get('dev',{}));
 /* 모드는 탭마다 따로 기억 (한 기기에서 점수판·조작기 탭을 같이 열어도 새로고침 시 섞이지 않게) */
 const SS={get(){try{return sessionStorage.getItem('bb5_mode')}catch(e){return null}},set(v){try{if(v)sessionStorage.setItem('bb5_mode',v);else sessionStorage.removeItem('bb5_mode')}catch(e){}}};
 {const m=SS.get();if(m==='board'||m==='ctrl')dev.mode=m}
-const saveDev=()=>{SS.set(dev.mode);LS.set('dev',{mode:dev.mode,hap:dev.hap,bd:dev.bd})};
+const saveDev=()=>{SS.set(dev.mode);LS.set('dev',{mode:dev.mode,hap:dev.hap,bd:dev.bd,vl:dev.vl})};
 let S=clean(LS.get('st7',null))||fresh();S.gr=S.sr=false;S.bh=false;
 let mark=performance.now();const now=()=>performance.now();
 function cur(){const e=now()-mark;return{g:S.gr?Math.max(0,S.g-e):S.g,s:S.sr?Math.max(0,S.s-e):S.s}}
@@ -330,7 +332,7 @@ function lockOri(){try{if(screen.orientation&&screen.orientation.lock)screen.ori
 let hapLbl=null;
 function haptic(){
  if(!dev.hap)return;
- try{if(navigator.vibrate&&navigator.vibrate(35))return}catch(e){}
+ try{if(navigator.vibrate&&navigator.vibrate(Math.round(num(dev.vl,8,40,20))))return}catch(e){}
  try{
   if(!hapLbl){const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');i.id='hapsw';i.tabIndex=-1;i.setAttribute('aria-hidden','true');i.style.cssText='position:fixed;left:-200px;top:0;opacity:0';
    const l=document.createElement('label');l.htmlFor='hapsw';l.setAttribute('aria-hidden','true');l.style.cssText='position:fixed;left:-200px;top:0;opacity:0';document.body.append(i,l);hapLbl=l}
@@ -362,11 +364,14 @@ function jblPulse(){
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.001,t+.4);g.gain.setValueAtTime(.001,t+1.1);g.gain.linearRampToValueAtTime(0,t+1.5);
   o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+1.6)}catch(e){}
 }
+let curVoice=null;
+function cutVoice(v,at){try{v.out.gain.cancelScheduledValues(at);v.out.gain.setTargetAtTime(0,at,.003);v.oscs.forEach(o=>o.stop(at+.03))}catch(e){}}
 function voice(t){
+ if(curVoice){cutVoice(curVoice,Math.max(ac.currentTime,t-.012));curVoice=null} /* 연타해도 소리가 겹치지 않게 */
  const o=ac.createOscillator();o.setPeriodicWave(kblPW());o.frequency.value=KBL.f;
  const out=ac.createGain();out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(1,t+.003);
  const g=ac.createGain();g.gain.value=.97;o.connect(g);g.connect(out);out.connect(ac.destination);o.start(t);
- return{out,oscs:[o],t0:t};
+ const v={out,oscs:[o],t0:t};curVoice=v;o.onended=()=>{if(curVoice===v)curVoice=null};return v;
 }
 function endVoice(v,at){try{v.out.gain.cancelScheduledValues(at);v.out.gain.setValueAtTime(1,at);v.out.gain.linearRampToValueAtTime(0,at+.05);v.oscs.forEach(o=>o.stop(at+.08))}catch(e){}}
 function flashOn(){if(dev.mode==='board')$('#board').classList.add('flash')}
@@ -605,6 +610,7 @@ function fillSet(){
  ['qMin','shot','reset'].forEach(k=>$('#'+k).value=S.cfg[k]);
  [0,1].forEach(i=>{$('#sw'+i).innerHTML=COLORS.map((c,k)=>`<button class="sw${S.t[i].c===k?' on':''}" data-sw="${i}:${k}" style="background:${esc(c[0])};color:${esc(c[1])}">${esc(c[3])}</button>`).join('')});
  $('#bd').value=bdly();txt($('#bdV'),bdTxt(bdly()));
+ $('#vl').value=num(dev.vl,8,40,20);txt($('#vlV'),num(dev.vl,8,40,20)+'ms');
  const b=$('#cHap');txt(b,dev.hap?'켬':'끔');b.classList.toggle('on',!!dev.hap);
 }
 $('#cSet').addEventListener('click',e=>{e.stopPropagation();fillSet();$('#setSheet').classList.remove('hide')});
@@ -612,6 +618,7 @@ $('#setSheet').addEventListener('click',e=>{const s=e.target.closest('[data-sw]'
 [0,1].forEach(i=>$('#n'+i).addEventListener('input',e=>{S.t[i].n=e.target.value.slice(0,12);push()}));
 ['qMin','shot','reset'].forEach(k=>$('#'+k).addEventListener('change',e=>{const lim=k==='qMin'?[1,60]:[5,60];S.cfg[k]=Math.round(num(e.target.value,lim[0],lim[1],DEF[k]));e.target.value=S.cfg[k];push()}));
 $('#cHap').onclick=()=>{dev.hap=!dev.hap;saveDev();haptic();fillSet()};
+$('#vl').addEventListener('input',e=>{dev.vl=Math.round(num(e.target.value,8,40,20));saveDev();txt($('#vlV'),dev.vl+'ms');const w=dev.hap;dev.hap=true;haptic();dev.hap=w});
 const bdTxt=v=>Math.abs(v)<.001?'맞춤 없음':(v>0?v.toFixed(2)+'초 늦게':(-v).toFixed(2)+'초 빠르게');
 $('#bd').addEventListener('input',e=>{dev.bd=Math.round(num(e.target.value,-.5,.5,0)*100)/100;saveDev();txt($('#bdV'),bdTxt(dev.bd))});
 
